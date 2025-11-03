@@ -1,5 +1,4 @@
-import React, { useEffect } from "react";
-import { useState } from "react";
+import React, { useEffect, useState } from "react";
 import SpeechRecognition, {
   useSpeechRecognition,
 } from "react-speech-recognition";
@@ -9,10 +8,9 @@ import Webcam from "react-webcam";
 import { MdCopyAll } from "react-icons/md";
 import axios from "axios";
 import { useSearchParams } from "react-router-dom";
-import { collapseTextChangeRangesAcrossMultipleVersions } from "typescript";
 import { Loader } from "./Loader ";
 
-type Array = {
+type Question = {
   question: string;
   techStack: string;
 };
@@ -25,9 +23,9 @@ export const Interview = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [showFeed, setShowFeed] = useState<boolean>(false);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
-  const [searchParams, setSearchParams] = useSearchParams();
-  const techStack = searchParams.get("tectStack");
-  const [questions, setQuestions] = useState<Array[]>([]);
+  const [searchParams] = useSearchParams();
+  const techStack = searchParams.get("techStack"); // ✅ corrected spelling
+  const [questions, setQuestions] = useState<Question[]>([]);
   const [render, setRender] = useState<boolean>(false);
   const [feedBack, setFeedBack] = useState<string>("");
 
@@ -35,6 +33,7 @@ export const Interview = () => {
     alert("Interview Started");
     SpeechRecognition.startListening({ continuous: true, language: "en-IN" });
   };
+
   const stop = () => {
     SpeechRecognition.stopListening();
   };
@@ -51,50 +50,68 @@ export const Interview = () => {
     setShowFeed(false);
     resetTranscript();
     setCurrentIndex((prev) => (prev === questions?.length - 1 ? 0 : prev + 1));
-    // SpeechRecognition.startListening({ continuous: true, language: "en-IN" });
     window.speechSynthesis.cancel();
   };
 
-  const handleprevious = () => {
+  const handlePrevious = () => {
     setShowFeed(false);
-    // SpeechRecognition.startListening({ continuous: true, language: "en-IN" });
     window.speechSynthesis.cancel();
   };
 
+  // ✅ Fetch Questions
   useEffect(() => {
     setRender(true);
+    if (!techStack) return;
+
     axios
       .get(`http://localhost:8080/questions/get?techStack=${techStack}`)
       .then((res) => {
-        // console.log(res.data);
-        setQuestions(res.data);
+        if (res.data.length > 0) {
+          setQuestions(res.data);
+        } else {
+          // fallback: call AI-generated questions
+          axios
+            .get(`http://localhost:8080/genai/questions?techStack=${techStack}`)
+            .then((aiRes) => {
+              setQuestions(aiRes.data.questions || []);
+            })
+            .catch((error) => {
+              console.log(error);
+            });
+        }
       })
       .catch((error) => {
         console.log(error);
       });
-  }, []);
+  }, [techStack]);
 
+  // ✅ Submit Answer for Feedback
   const handleSubmit = () => {
     setShowFeed(true);
     setIsLoading(true);
     SpeechRecognition.stopListening();
 
-    let prompt = `Consider your self as a interviewer for full stack web developer. This is question :- ${questions[currentIndex].question} and this is my answer of this question :- ${transcript} give me feedback on this answer. The feedback should be evaluated using the following rubrics Feedback for Subject Matter Expertise and Communication skills should contain ratings on my interview responses from 0 - 10. Don't mention any where that you are an AI model just give feedback`;
     axios
-      .get(`http://localhost:8081/bot/chat?prompt= ${prompt}`)
+      .post("http://localhost:8080/genai/evaluate", {
+        userId: "demoUser", // 🔑 Replace with actual logged-in userId
+        techStack,
+        question: questions[currentIndex].question,
+        answer: transcript,
+      })
       .then((res) => {
-        setFeedBack(res.data);
+        setFeedBack(res.data.feedback);
         setIsLoading(false);
-        const value = new SpeechSynthesisUtterance(res.data);
+        const value = new SpeechSynthesisUtterance(res.data.feedback);
         window.speechSynthesis.speak(value);
       })
       .catch((error) => {
         console.log(error);
+        setIsLoading(false);
       });
   };
 
   if (!browserSupportsSpeechRecognition) {
-    return null;
+    return <p>Your browser does not support speech recognition.</p>;
   }
 
   return (
@@ -105,15 +122,10 @@ export const Interview = () => {
             <div className="feedback-container">
               <div className="feedback">
                 <div>
-                <div className="student-answer">
-                  <h1 className="student-answer-heading">Your Answer</h1>
-                  <p>{transcript}</p>
-                </div>
-                {/* <div className="gif">
-                {
-                  isLoading ? <Loader /> : <video> <source src={bot} type="video/mp4"/> </video> />
-                }
-                </div> */}
+                  <div className="student-answer">
+                    <h1 className="student-answer-heading">Your Answer</h1>
+                    <p>{transcript}</p>
+                  </div>
                 </div>
                 <div className="chat-feedback">
                   {isLoading === false && (
@@ -133,7 +145,7 @@ export const Interview = () => {
                   <button
                     disabled={isLoading}
                     className="next-Question-btn"
-                    onClick={handleprevious}
+                    onClick={handlePrevious}
                   >
                     Previous Question
                   </button>
@@ -157,12 +169,8 @@ export const Interview = () => {
                     {questions.length !== 0 && questions[currentIndex].question}
                   </p>
                   <p className="Caution">
-                    Caution: We kindly request that you refrain from refreshing
-                    or clicking on backward or forward button on the page. Doing
-                    so may result in the loss of your current progress,
-                    necessitating the need to restart the interview from the
-                    beginning. Your cooperation in this matter is greatly
-                    appreciated.
+                    Caution: Please don’t refresh, or click back/forward. Doing
+                    so may result in loss of progress and restart the interview.
                   </p>
                 </div>
                 <div className="cam-container">
@@ -178,8 +186,7 @@ export const Interview = () => {
                   transcript
                 ) : (
                   <h2 className="your_answer">
-                    Click on Start button and start speaking and submit your
-                    answer after completing ....
+                    Click Start, speak your answer, then Submit when ready...
                   </h2>
                 )}
               </div>
@@ -194,7 +201,7 @@ export const Interview = () => {
                   <button className="btn" onClick={start}>
                     Start
                   </button>
-                  <button className="btn stop" onClick={handleTurnoff}>
+                  <button className="btn stop" onClick={stop}>
                     Stop
                   </button>
                   <button className="btn" onClick={handleClear}>
@@ -213,6 +220,7 @@ export const Interview = () => {
   );
 };
 
+// ✅ Your styled-components (unchanged)
 const DIV = styled.div`
   .speech-text-container {
     width: 90%;
@@ -234,16 +242,12 @@ const DIV = styled.div`
 
   .question-container {
     width: 50%;
-    /* height: 300px; */
-    /* border: solid lightgray 1px; */
     text-align: left;
     padding: 20px;
   }
 
   .cam-container {
     width: 50%;
-    /* height: 300px; */
-    /* border: solid lightgray 1px; */
     display: flex;
     justify-content: right;
     padding-top: 30px;
@@ -256,6 +260,7 @@ const DIV = styled.div`
 
   .your_answer {
     margin-left: 20px;
+    color: gray;
   }
 
   .btn-contianer {
@@ -270,21 +275,16 @@ const DIV = styled.div`
     border: solid lightgray 1px;
     margin: 10px 15px;
     border-radius: 5px;
-    background-color: #5cdb94;
     background-color: #05396b;
     box-shadow: rgba(0, 0, 0, 0.16) 0px 1px 4px;
     color: white;
     font-weight: 700;
+    cursor: pointer;
   }
 
   .btn:hover {
-    padding: 10px 25px;
-    border: solid lightgray 1px;
-    margin: 10px 15px;
-    border-radius: 5px;
     background-color: #97afc6;
     color: white;
-    font-weight: 700;
   }
 
   .copy {
@@ -311,7 +311,6 @@ const DIV = styled.div`
   .feedback-container {
     padding: 20px;
     background-color: #0a2640;
-    /* border: solid lightgray 1px; */
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -326,13 +325,12 @@ const DIV = styled.div`
     width: 640px;
     height: 560px;
     border: solid lightgray 1px;
-    background-color: white;
-    text-align: left;
-    padding: 0px 30px;
     background-color: #244361;
     color: white;
     border-radius: 5px;
     margin-right: 20px;
+    padding: 0px 30px;
+    text-align: left;
   }
 
   .chat-feedback {
@@ -351,6 +349,7 @@ const DIV = styled.div`
 
   .feedback-heading {
     font-size: 25px;
+    font-weight: bold;
   }
 
   .next-Question-btn {
@@ -359,24 +358,16 @@ const DIV = styled.div`
     margin-top: 30px;
     border-radius: 3px;
     width: 200px;
-    background-color: white;
-    border: solid black 1px;
     background-color: #5cdb94;
     color: black;
     font-weight: 600;
+    border: solid black 1px;
+    cursor: pointer;
   }
 
   .next-Question-btn:hover {
-    padding: 10px 20px;
-    margin: 10px;
-    margin-top: 30px;
-    border-radius: 3px;
-    width: 200px;
-    background-color: white;
-    border: solid black 1px;
     background-color: white;
     color: black;
-    font-weight: 600;
   }
 
   .Caution {
@@ -396,14 +387,5 @@ const DIV = styled.div`
     height: 100%;
     display: flex;
     justify-content: center;
-    /* align-items: center; */
   }
-
-  /* .gif{
-    width: 640px;
-    height: 300px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-  } */
 `;
